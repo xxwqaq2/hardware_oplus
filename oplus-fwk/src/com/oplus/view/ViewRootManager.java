@@ -4,6 +4,7 @@ import android.graphics.drawable.Drawable;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewRootImpl;
+import com.oplus.graphics.OplusBlurParam;
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 
 /* Stub implementation - OplusBlurParam not available in AOSP/LineageOS */
@@ -62,5 +63,8 @@ public class ViewRootManager {
     /** Stub - OplusBlurParam not available on AOSP/LineageOS */
     public void setBlurParams(Object params) {
         // no-op
+    }
+
+    public void setBlurParams(OplusBlurParam params) {
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2021-2025 The LineageOS Project
+ * Copyright (C) 2021-2026 The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -22,6 +22,7 @@ import android.view.KeyEvent
 import com.android.internal.os.DeviceKeyHandler
 import java.io.File
 import java.util.concurrent.Executors
+import lineageos.providers.LineageSettings
 
 class KeyHandler(private val context: Context) : DeviceKeyHandler {
     private val audioManager = context.getSystemService(AudioManager::class.java)!!
@@ -29,18 +30,32 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
     private val notificationManager = context.getSystemService(NotificationManager::class.java)!!
     private val vibrator = context.getSystemService(Vibrator::class.java)!!
 
-    private val packageContext =
-        context.createPackageContext(KeyHandler::class.java.getPackage()!!.name, 0)
+    private val packageContext by lazy {
+        try {
+            context.createPackageContext(
+                KeyHandler::class.java.getPackage()!!.name,
+                Context.CONTEXT_RESTRICTED or Context.CONTEXT_IGNORE_SECURITY,
+            )
+        } catch (e: Exception) {
+            context
+        }
+    }
     private val sharedPreferences
         get() =
-            packageContext.getSharedPreferences(
-                packageContext.packageName + "_preferences",
-                Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS,
-            )
+            try {
+                packageContext.getSharedPreferences(
+                    "org.lineageos.settings.device_preferences",
+                    Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS,
+                )
+            } catch (e: Exception) {
+                null
+            }
 
     private val executorService = Executors.newSingleThreadExecutor()
 
     private var wasMuted = false
+    private var currentPosition = POSITION_BOTTOM
+
     private val broadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -55,6 +70,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
                     }
 
                     Intent.ACTION_BOOT_COMPLETED -> populateKeyState(true)
+                    CYCLE_ACTION -> cycleNextMode()
                 }
             }
         }
@@ -65,7 +81,9 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
             IntentFilter().apply {
                 addAction(AudioManager.STREAM_MUTE_CHANGED_ACTION)
                 addAction(Intent.ACTION_BOOT_COMPLETED)
+                addAction(CYCLE_ACTION)
             },
+            Context.RECEIVER_EXPORTED,
         )
     }
 
@@ -86,11 +104,25 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
     }
 
     private fun populateKeyState(firstRun: Boolean) {
-        when (File("/proc/tristatekey/tri_state").readText().trim()) {
-            "1" -> handleMode(POSITION_TOP, firstRun)
-            "2" -> handleMode(POSITION_MIDDLE, firstRun)
-            "3" -> handleMode(POSITION_BOTTOM, firstRun)
+        val file = File("/proc/tristatekey/tri_state")
+        if (file.exists()) {
+            when (file.readText().trim()) {
+                "1" -> handleMode(POSITION_TOP, firstRun)
+                "2" -> handleMode(POSITION_MIDDLE, firstRun)
+                "3" -> handleMode(POSITION_BOTTOM, firstRun)
+            }
         }
+    }
+
+    private fun cycleNextMode() {
+        val nextPosition = when (currentPosition) {
+            POSITION_BOTTOM -> POSITION_MIDDLE
+            POSITION_MIDDLE -> POSITION_TOP
+            POSITION_TOP -> POSITION_BOTTOM
+            else -> POSITION_BOTTOM
+        }
+        currentPosition = nextPosition
+        handleMode(nextPosition, false)
     }
 
     private fun vibrateIfNeeded(mode: Int) {
@@ -102,17 +134,41 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
         }
     }
 
+    private fun getSettingBoolean(key: String, def: Boolean): Boolean {
+        return try {
+            LineageSettings.System.getInt(
+                context.contentResolver,
+                key,
+                if (sharedPreferences?.getBoolean(key, def) == true) 1 else 0
+            ) == 1
+        } catch (e: Throwable) {
+            sharedPreferences?.getBoolean(key, def) ?: def
+        }
+    }
+
+    private fun getSettingInt(key: String, def: Int): Int {
+        return try {
+            LineageSettings.System.getInt(
+                context.contentResolver,
+                key,
+                sharedPreferences?.getString(key, def.toString())?.toIntOrNull() ?: def
+            )
+        } catch (e: Throwable) {
+            sharedPreferences?.getString(key, def.toString())?.toIntOrNull() ?: def
+        }
+    }
+
     private fun handleMode(position: Int, firstRun: Boolean) {
-        val muteMedia = sharedPreferences.getBoolean(MUTE_MEDIA_WITH_SILENT, false)
-        val showDialog = sharedPreferences.getBoolean(SHOW_DIALOG, true)
+        currentPosition = position
+        val muteMedia = getSettingBoolean(MUTE_MEDIA_WITH_SILENT, false)
+        val showDialog = getSettingBoolean(SHOW_DIALOG, true)
+        val invertColors = getSettingBoolean(INVERT_COLORS, false)
 
         val mode =
             when (position) {
-                POSITION_TOP -> sharedPreferences.getString(ALERT_SLIDER_TOP_KEY, "0")!!.toInt()
-                POSITION_MIDDLE ->
-                    sharedPreferences.getString(ALERT_SLIDER_MIDDLE_KEY, "1")!!.toInt()
-                POSITION_BOTTOM ->
-                    sharedPreferences.getString(ALERT_SLIDER_BOTTOM_KEY, "2")!!.toInt()
+                POSITION_TOP -> getSettingInt(ALERT_SLIDER_TOP_KEY, 0)
+                POSITION_MIDDLE -> getSettingInt(ALERT_SLIDER_MIDDLE_KEY, 1)
+                POSITION_BOTTOM -> getSettingInt(ALERT_SLIDER_BOTTOM_KEY, 2)
                 else -> return
             }
 
@@ -158,7 +214,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
             }
 
             if (!firstRun) {
-                if (showDialog) sendNotification(position, mode)
+                if (showDialog) sendNotification(position, mode, invertColors)
                 vibrateIfNeeded(mode)
             }
         }
@@ -174,11 +230,12 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
         }
     }
 
-    private fun sendNotification(position: Int, mode: Int) {
+    private fun sendNotification(position: Int, mode: Int, invertColors: Boolean) {
         context.sendBroadcast(
             Intent(CHANGED_ACTION).apply {
                 putExtra("position", position)
                 putExtra("mode", mode)
+                putExtra("invertColors", invertColors)
             }
         )
     }
@@ -188,6 +245,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
 
         // Intent actions
         const val CHANGED_ACTION = "org.lineageos.settings.UPDATE_SETTINGS"
+        const val CYCLE_ACTION = "org.lineageos.settings.CYCLE_RINGER_MODE"
 
         // Slider key positions
         const val POSITION_TOP = 1
@@ -200,6 +258,7 @@ class KeyHandler(private val context: Context) : DeviceKeyHandler {
         private const val ALERT_SLIDER_BOTTOM_KEY = "config_bottom_position"
         private const val MUTE_MEDIA_WITH_SILENT = "config_mute_media"
         private const val SHOW_DIALOG = "config_show_dialog"
+        private const val INVERT_COLORS = "config_invert_colors"
 
         // ZEN constants
         private const val ZEN_OFFSET = 2

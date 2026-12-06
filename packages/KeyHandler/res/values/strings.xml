@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2021 The LineageOS Project
+    SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- Alert slider -->
+    <string name="alert_slider_summary">Control the actions of each slider position</string>
+    <string name="alert_slider_category_title">Alert slider</string>
+    <string name="alert_slider_selection_dialog_title">Action</string>
+    <string name="alert_slider_top_position">Top position</string>
+    <string name="alert_slider_middle_position">Middle position</string>
+    <string name="alert_slider_bottom_position">Bottom position</string>
+    <string name="alert_slider_mode_none">None</string>
+    <string name="alert_slider_mode_silent">Silent</string>
+    <string name="alert_slider_mode_normal">Normal</string>
+    <string name="alert_slider_mode_vibration">Vibration</string>
+    <string name="alert_slider_mode_dnd_priority_only">Priority only</string>
+    <string name="alert_slider_mode_dnd_total_silence">Total silence</string>
+    <string name="alert_slider_mode_dnd_alarms_only">Alarms only</string>
+    <string name="alert_slider_mute_media_title">Mute media</string>
+    <string name="alert_slider_mute_media_summary">Mute media when switching to silent</string>
+    <string name="alert_slider_notification_dialog_title">Show slider dialog</string>
+    <string name="alert_slider_notification_dialog_summary">Display a dialog when the alert slider position changes</string>
+    <string name="alert_slider_mode_torch_blink">Blink</string>
+    <string name="alert_slider_mode_brightness_auto">Auto brightness</string>
+    <string name="alert_slider_mode_brightness_brightest">Brightest</string>
+    <string name="alert_slider_mode_brightness_darkest">Darkest</string>
+    <string name="alert_slider_mode_rotation_auto">Auto rotate</string>
+    <string name="alert_slider_mode_rotation_portrait">Portrait</string>
+    <string name="alert_slider_mode_rotation_landscape_90">Landscape (90°)</string>
+    <string name="alert_slider_mode_rotation_landscape_270">Landscape (270°)</string>
+    <string name="alert_slider_mode_app_none">No app selected</string>
+    <string name="alert_slider_invert_colors_title">Invert dialog colors</string>
+    <string name="alert_slider_invert_colors_summary">Swap the icon/text and background colors of the alert slider dialog</string>
+</resources>

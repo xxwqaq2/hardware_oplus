@@ -27,7 +27,12 @@ class AlertSliderPlugin : OverlayPlugin {
     private lateinit var handler: NotificationHandler
     private val dialogLock = Any()
 
-    private data class NotificationInfo(val position: Int, val mode: Int)
+    private data class NotificationInfo(
+        val position: Int,
+        val mode: Int,
+        val packageName: String? = null,
+        val invertColors: Boolean = false,
+    )
 
     private val updateReceiver: BroadcastReceiver =
         object : BroadcastReceiver() {
@@ -41,12 +46,42 @@ class AlertSliderPlugin : OverlayPlugin {
                             val ringer =
                                 intent.getIntExtra("mode", NONE).takeIf { it != NONE } ?: return
 
+                            val invert = intent.getBooleanExtra("invertColors", false)
+
                             handler
                                 .obtainMessage(
                                     MSG_DIALOG_UPDATE,
                                     NotificationInfo(
                                         intent.getIntExtra("position", KeyHandler.POSITION_BOTTOM),
                                         ringer,
+                                        invertColors = invert,
+                                    ),
+                                )
+                                .sendToTarget()
+                            handler.sendEmptyMessage(MSG_DIALOG_SHOW)
+                        }
+                    }
+                    ACTION_UPDATE_SLIDER_POSITION -> {
+                        synchronized(dialogLock) {
+                            val mode =
+                                intent.getIntExtra(EXTRA_SLIDER_POSITION_VALUE, NONE).takeIf { it != NONE } ?: return
+                            val pos = intent.getIntExtra(EXTRA_SLIDER_POSITION, -1)
+                            val position =
+                                when (pos) {
+                                    0 -> KeyHandler.POSITION_TOP
+                                    1 -> KeyHandler.POSITION_MIDDLE
+                                    2 -> KeyHandler.POSITION_BOTTOM
+                                    else -> KeyHandler.POSITION_BOTTOM
+                                }
+                            val pkg = intent.getStringExtra(EXTRA_SLIDER_PACKAGE)
+
+                            handler
+                                .obtainMessage(
+                                    MSG_DIALOG_UPDATE,
+                                    NotificationInfo(
+                                        position,
+                                        mode,
+                                        pkg,
                                     ),
                                 )
                                 .sendToTarget()
@@ -60,14 +95,15 @@ class AlertSliderPlugin : OverlayPlugin {
     override fun onCreate(context: Context, plugin: Context) {
         ambientConfig = AmbientDisplayConfiguration(context)
         pluginContext = plugin
-        handler = NotificationHandler(plugin)
+        handler = NotificationHandler(plugin, context)
 
         val filter =
             IntentFilter().apply {
                 addAction(Intent.ACTION_CONFIGURATION_CHANGED)
                 addAction(KeyHandler.CHANGED_ACTION)
+                addAction(ACTION_UPDATE_SLIDER_POSITION)
             }
-        plugin.registerReceiver(updateReceiver, filter)
+        plugin.registerReceiver(updateReceiver, filter, Context.RECEIVER_EXPORTED)
     }
 
     override fun onDestroy() {
@@ -76,9 +112,11 @@ class AlertSliderPlugin : OverlayPlugin {
 
     override fun setup(statusBar: View?, navBar: View?) {}
 
-    private inner class NotificationHandler(var context: Context) :
-        Handler(Looper.getMainLooper()) {
-        private var dialog = AlertSliderDialog(context)
+    private inner class NotificationHandler(
+        var context: Context,
+        private var sysuiContext: Context,
+    ) : Handler(Looper.getMainLooper()) {
+        private var dialog = AlertSliderDialog(context, sysuiContext)
         private var currDensity = context.resources.configuration.densityDpi
         private var currRotation = context.display.rotation
         private var currSmallestWidth = context.resources.configuration.smallestScreenWidthDp
@@ -137,10 +175,20 @@ class AlertSliderPlugin : OverlayPlugin {
 
         private fun handleUpdate(info: NotificationInfo) {
             synchronized(dialogLock) {
+                // The tri-state key position can be re-announced (same position,
+                // same mode) well after the previous dialog has already
+                // auto-dismissed - e.g. on pickup/tilt, several seconds apart,
+                // with no real slider movement in between. Suppress any repeat
+                // of the exact same state unconditionally, and only clear the
+                // suppression once a genuinely different state is delivered.
+                if (info == lastInfo) {
+                    return
+                }
+
                 lastInfo = info
                 handleResetTimeout()
                 launchDozePulse()
-                dialog.setState(info.position, info.mode)
+                dialog.setState(info.position, info.mode, info.packageName, info.invertColors)
             }
         }
 
@@ -159,8 +207,8 @@ class AlertSliderPlugin : OverlayPlugin {
                 val wasShowing = showing
 
                 showing = false
-                dialog = AlertSliderDialog(context)
-                lastInfo?.let { dialog.setState(it.position, it.mode) }
+                dialog = AlertSliderDialog(context, sysuiContext)
+                lastInfo?.let { dialog.setState(it.position, it.mode, it.packageName, it.invertColors) }
 
                 if (wasShowing) {
                     showing = true
@@ -185,6 +233,11 @@ class AlertSliderPlugin : OverlayPlugin {
 
         // Intent
         private const val DOZE_INTENT = "com.android.systemui.doze.pulse"
+        private const val ACTION_UPDATE_SLIDER_POSITION =
+            "org.lineageos.device.settings.UPDATE_SLIDER_POSITION"
+        private const val EXTRA_SLIDER_POSITION = "position"
+        private const val EXTRA_SLIDER_POSITION_VALUE = "position_value"
+        private const val EXTRA_SLIDER_PACKAGE = "package"
 
         // Handler
         private const val MSG_DIALOG_SHOW = 1
@@ -192,7 +245,7 @@ class AlertSliderPlugin : OverlayPlugin {
         private const val MSG_DIALOG_RESET = 3
         private const val MSG_DIALOG_UPDATE = 4
         private const val MSG_DIALOG_RECREATE = 5
-        private const val DIALOG_TIMEOUT = 3000L
+        private const val DIALOG_TIMEOUT = 1500L
 
         // Dialog
         private const val DISABLED = 0
